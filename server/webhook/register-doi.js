@@ -155,6 +155,7 @@ async function main() {
 
         // Resolve field mappings
         const mappedFields = {};
+        const relatedIdentifiers = [];
         for (const mapping of fieldMappings) {
             const dataciteField = mapping.datacite_field;
             const fylrPath = mapping.fylr_field_path;
@@ -165,7 +166,19 @@ async function main() {
             // Prefer _current which contains the full field data; fall back to top-level obj
             const sourceObj = (obj._current && obj._current[objecttype]) ? obj._current : obj;
             const resolvedValue = await resolveExpressionAsync(fylrPath, sourceObj, objecttype, fylrApiUrl, accessToken, warnings);
-            mappedFields[dataciteField] = resolvedValue || defaultValue || '';
+            const value = resolvedValue || defaultValue || '';
+
+            // "relatedIdentifier, <type>, <relationType>" — collect separately
+            const parts = dataciteField.split(',').map(s => s.trim());
+            if (parts[0] === 'relatedIdentifier' && parts.length === 3) {
+                if (value) relatedIdentifiers.push({
+                    relatedIdentifier: value,
+                    relatedIdentifierType: parts[1],
+                    relationType: parts[2]
+                });
+            } else {
+                mappedFields[dataciteField] = value;
+            }
         }
 
         // Construct DOI
@@ -196,6 +209,8 @@ async function main() {
             errors.push({ system_object_id: systemObjectId, error: 'DOI unique ID field resolved to empty value' });
             continue;
         }
+
+        doi_suffix = String(doi_suffix).replace(/[^a-zA-Z0-9._\-]/g, '-');
 
         const doi = dataciteConfig.doi_prefix + doi_suffix;
         const doiPrefix = doi.split('/')[0];
@@ -248,6 +263,11 @@ async function main() {
         if (mappedFields.subjects) {
             const subjects = String(mappedFields.subjects).split(',').map(s => ({ subject: s.trim() }));
             datacitePayload.data.attributes.subjects = subjects;
+        }
+
+        // Optional related identifiers
+        if (relatedIdentifiers.length > 0) {
+            datacitePayload.data.attributes.relatedIdentifiers = relatedIdentifiers;
         }
 
         // console.error(`Creating DOI ${doi} at ${apiUrl}/dois`);
@@ -411,6 +431,15 @@ function tokenizeExpression(expression) {
                 result.push({ type: 'literal', value: parseString(ch) });
             } else if (ch === '+') {
                 const t = current.trim(); if (t) result.push(makePathToken(t)); current = ''; i++;
+            } else if (ch === '{' && expression[i + 1] === '{') {
+                const t = current.trim(); if (t) result.push(makePathToken(t)); current = '';
+                i += 2; // skip '{{'
+                let name = '';
+                while (i < expression.length && !(expression[i] === '}' && expression[i + 1] === '}')) {
+                    name += expression[i++];
+                }
+                i += 2; // skip '}}'
+                result.push({ type: 'variable', name: name.trim() });
             } else if (ch === '(') {
                 const t = current.trim(); if (t) result.push(makePathToken(t)); current = '';
                 i++; // skip '('
@@ -436,6 +465,15 @@ function tokenizeExpression(expression) {
  *     → the group is omitted entirely when any field path inside resolves to empty,
  *       so labels/separators never appear without their corresponding value.
  */
+function resolveBuiltinVariable(name) {
+    const now = new Date();
+    switch (name) {
+        case 'currentyear':  return String(now.getFullYear());
+        case 'currentdate':  return now.toISOString().slice(0, 10);
+        default:             return '';
+    }
+}
+
 async function resolveExpressionAsync(expression, sourceObj, objecttype, fylrApiUrl, accessToken, warnings) {
     if (!expression) return '';
     const tokens = tokenizeExpression(expression);
@@ -452,6 +490,8 @@ async function resolveExpressionAsync(expression, sourceObj, objecttype, fylrApi
     for (const token of tokens) {
         if (token.type === 'literal') {
             parts.push(token.value);
+        } else if (token.type === 'variable') {
+            parts.push(resolveBuiltinVariable(token.name));
         } else if (token.type === 'path') {
             parts.push(await resolvePath(token));
         } else if (token.type === 'group') {
@@ -460,6 +500,8 @@ async function resolveExpressionAsync(expression, sourceObj, objecttype, fylrApi
             for (const sub of token.tokens) {
                 if (sub.type === 'literal') {
                     subParts.push(sub.value);
+                } else if (sub.type === 'variable') {
+                    subParts.push(resolveBuiltinVariable(sub.name));
                 } else {
                     const val = await resolvePath(sub);
                     if (!val) anyEmpty = true;
