@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-06-16
+
+### Added
+- Reverse-link resolution in field path expressions: a plain dot-path like `bestimmung.taxonname...` now resolves even when `bestimmung` is not a forward field of the current objecttype, by reading fylr's embedded `_reverse_nested:<type>:<objecttype>` payload key
+- Warning surfaced when a field path resolves to a plain object with no usable string representation (would otherwise silently produce `"[object Object]"`)
+
 ## [1.1.0] - 2026-05-11
 
 ### Added

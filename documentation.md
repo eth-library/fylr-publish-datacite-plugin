@@ -366,12 +366,22 @@ Divides the raw string value by 100 and formats the result with `Number.toFixed(
 
 ### `resolveFieldPathAsync()`
 
-Resolves a dot-separated path (e.g. `haustieranatomie.titel` or `hersteller.hersteller.name`) into a value. The logic has four subtleties that would not be obvious from the signature:
+Resolves a dot-separated path (e.g. `haustieranatomie.titel` or `hersteller.hersteller.name`) into a value. The logic has five subtleties that would not be obvious from the signature:
 
 1. **fylr date fields are wrapped objects** (`{value: "2025-04-05"}`). At the end of the walk, if the result is an object with a `value` key, it is unwrapped.
 2. **The root is always `obj[objecttype]`** — fylr objects are keyed by objecttype at the top level. Passing in a bare object without that wrapper returns `undefined`.
 3. **Nested table fields use a special key format.** In the fylr API payload, a nested table named `tierart` on objecttype `haustieranatomie` is stored under the key `_nested:haustieranatomie__tierart` (not `tierart`). The traversal loop tries the plain part name first; if not found, it automatically tries the `_nested:<objecttype>__<part>` variant before proceeding. The value is an array; the first element is taken and traversal continues into it.
-4. **Linked objects are shallow in the webhook payload**. When an object links to another object, the webhook payload only carries `{_id, _version}` for the linked object. If a dot-path descends into a linked object (either directly navigating into its typed key or trying to access a missing field on a wrapper), the function fetches the full linked object via `GET /api/v1/db/<objecttype>/_all_fields/<id>?format=long` using the plugin user's Bearer token, then continues the walk.
+4. **Reverse links use a similar special key format.** When another object type (e.g. `bestimmung`) has a link field pointing *at* the current object (e.g. `fungarium`) rather than the other way around, fylr embeds the matching objects under `_reverse_nested:<reverseType>:<objecttype>` (e.g. `_reverse_nested:bestimmung:fungarium`) right alongside the regular fields — no extra API call needed. The traversal loop checks for this key the same way it checks for `_nested:`, so a plain dot-path like `bestimmung.taxonname.taxonnamen.taxonnamelat.scientificName` written on a `fungarium` field mapping works even though `bestimmung` isn't a forward field of `fungarium`. The value is an array; the first element is taken and traversal continues into it. **Do not wrap reverse-link path segments in parentheses** — `(...)` is reserved by `tokenizeExpression()` for its own conditional-group syntax, so something like `@reverse(bestimmung):...` would be silently mis-tokenized into three broken fragments. Plain dot-paths only.
+5. **Linked objects are shallow in the webhook payload**. When an object links to another object, the webhook payload only carries `{_id, _version}` for the linked object. If a dot-path descends into a linked object (either directly navigating into its typed key or trying to access a missing field on a wrapper), the function fetches the full linked object via `GET /api/v1/db/<objecttype>/_all_fields/<id>?format=long` using the plugin user's Bearer token, then continues the walk.
+
+**Example** — fungarium wants the latin taxon name from its related bestimmung:
+
+```
+"Preserved specimen of " + bestimmung.taxonname.taxonnamen.taxonnamelat.scientificName
+```
+
+`taxonnamelat` is the IUCN custom data type (`custom:base.custom-data-type-iucn.iucn`), defined by a separate plugin's manifest, not by this one. Its mapping has three terminal fields — `idTaxon`, `scientificName`, `mainCommonName` — so the latin name lives at `.scientificName`, not on `taxonnamelat` directly.
+5. **Reverse links via `@reverse(...)`** — if the path starts with `@reverse(`, execution is delegated to `resolveReverseLink()` before any dot-walk begins.
 
 Both linked-object-fetch branches record failures via the shared `warnings` array so the caller can decide how to surface them. Errors from fetches are never fatal; the path just returns `undefined` and the mapping falls back to its `default_value`.
 

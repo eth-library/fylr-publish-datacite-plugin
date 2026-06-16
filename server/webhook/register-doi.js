@@ -135,11 +135,10 @@ async function main() {
         process.exit(0);
     }
 
-    // console.error(`Processing ${objects.length} object(s) for DOI registration`);
-
     // const results = [];
     const errors = [];
     const warnings = [];
+    // warnings.push(`DEBUG: Processing ${objects.length} object(s) for DOI registration`);
 
     for (const obj of objects) {
         const systemObjectId = obj._system_object_id;
@@ -151,7 +150,7 @@ async function main() {
             continue;
         }
 
-        // console.error(`Processing object ${systemObjectId} (type: ${objecttype})`);
+        // warnings.push(`DEBUG: Processing object ${systemObjectId} (type: ${objecttype}, uuid: ${uuid}). obj top-level keys: ${Object.keys(obj).join(',')}. has _current: ${!!obj._current}. ${fieldMappings.length} field mapping(s) for profile "${profileId}".`);
 
         // Resolve field mappings
         const mappedFields = {};
@@ -165,8 +164,10 @@ async function main() {
 
             // Prefer _current which contains the full field data; fall back to top-level obj
             const sourceObj = (obj._current && obj._current[objecttype]) ? obj._current : obj;
+            // warnings.push(`DEBUG: Resolving mapping "${dataciteField}": expression="${fylrPath}" default="${defaultValue}" sourceObj.${objecttype} keys: ${sourceObj[objecttype] ? Object.keys(sourceObj[objecttype]).join(',') : 'MISSING'}`);
             const resolvedValue = await resolveExpressionAsync(fylrPath, sourceObj, objecttype, fylrApiUrl, accessToken, warnings);
             const value = resolvedValue || defaultValue || '';
+            // warnings.push(`DEBUG: Field mapping "${dataciteField}" path="${fylrPath}" resolved="${resolvedValue}" used="${value}"`);
 
             // "relatedIdentifier, <type>, <relationType>" — collect separately
             const parts = dataciteField.split(',').map(s => s.trim());
@@ -374,7 +375,7 @@ async function main() {
     // console.error('info.json top-level keys:', JSON.stringify(infoKeys));
     // console.error('_debug_profile:', JSON.stringify({ collector_name: collectorName, api_url: apiUrl, fylr_api_url: fylrApiUrl, internal_api_url: info && info.api_url, external_url: info && info.external_url, has_token: !!accessToken, has_session_token: !!sessionToken }));
 
-    console.log(JSON.stringify({ "objects": [], "errors": errors }));
+    console.log(JSON.stringify({ "objects": [], "errors": errors, "warnings": warnings }));
     process.exit(0);
 }
 
@@ -477,11 +478,13 @@ function resolveBuiltinVariable(name) {
 async function resolveExpressionAsync(expression, sourceObj, objecttype, fylrApiUrl, accessToken, warnings) {
     if (!expression) return '';
     const tokens = tokenizeExpression(expression);
+    // if (warnings) warnings.push(`DEBUG: Expression "${expression}" tokenized to: ${JSON.stringify(tokens)}`);
 
     async function resolvePath(token) {
         let path = token.value;
         if (path.startsWith(objecttype + '.')) path = path.slice(objecttype.length + 1);
         const raw = (await resolveFieldPathAsync(sourceObj, objecttype, path, fylrApiUrl, accessToken, warnings)) || '';
+        // if (warnings) warnings.push(`DEBUG: Path token original="${token.value}" stripped="${path}" raw result=${JSON.stringify(raw)}`);
         if (token.format === 'decimal2') return formatDecimal2(raw);
         return raw;
     }
@@ -518,27 +521,47 @@ async function resolveExpressionAsync(expression, sourceObj, objecttype, fylrApi
  * Like resolveFieldPath but handles fylr date objects ({value: "..."})
  * and fetches linked objects from the fylr API when the path goes deeper
  * than what the webhook payload includes.
+ *
+ * Also resolves reverse links: fylr embeds objects that link back to the current
+ * object under a `_reverse_nested:<reverseType>:<objecttype>` key (mirroring how
+ * nested tables are embedded under `_nested:<objecttype>__<field>`). So a plain
+ * dot-path like `bestimmung.taxonname.taxonnamen.taxonnamelat.scientificName` on a
+ * fungarium object works even though `bestimmung` is not a forward field.
  */
 async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, accessToken, warnings) {
     if (!dotPath || dotPath.trim() === '') return undefined;
-    if (!obj || !objecttype || !obj[objecttype]) return undefined;
+
+    if (!obj || !objecttype || !obj[objecttype]) {
+        // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync bail out — obj=${!!obj} objecttype="${objecttype}" obj[objecttype]=${!!(obj && obj[objecttype])}`);
+        return undefined;
+    }
 
     const parts = dotPath.split('.');
     let current = obj[objecttype];
+    // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync walking "${dotPath}" on objecttype="${objecttype}", root keys: ${typeof current === 'object' ? Object.keys(current).join(',') : typeof current}`);
 
     for (let i = 0; i < parts.length; i++) {
-        if (current === null || current === undefined) return undefined;
+        if (current === null || current === undefined) {
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} ("${parts[i]}") — current is null/undefined, bailing`);
+            return undefined;
+        }
 
         // Nested tables (haustieranatomie > tierart etc.) are arrays in the API payload.
         // Take the first element so dot-path traversal can continue into it.
         if (Array.isArray(current)) {
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} ("${parts[i]}") — current is array of length ${current.length}, taking [0]`);
             current = current[0];
             if (current === null || current === undefined) return undefined;
         }
 
         const part = parts[i];
 
-        if (typeof current !== 'object') return undefined;
+        if (typeof current !== 'object') {
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} ("${part}") — current is not an object (type=${typeof current}, value=${JSON.stringify(current)}), bailing`);
+            return undefined;
+        }
+
+        // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} ("${part}") — current keys: ${Object.keys(current).join(',')}`);
 
         // If current is a linked object wrapper and we're navigating into its type-keyed
         // inner object (e.g. hersteller.hersteller.name), fetch the full object first
@@ -546,12 +569,14 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
         if (current._objecttype && current._system_object_id && part === current._objecttype && fylrApiUrl && accessToken) {
             const innerId = current[current._objecttype] && current[current._objecttype]._id;
             const fetchUrl = `${fylrApiUrl}/api/v1/db/${current._objecttype}/_all_fields/${innerId}?format=long`;
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — fetching linked object (type-keyed branch): GET ${fetchUrl}`);
             try {
                 const resp = await httpRequest({
                     url: fetchUrl,
                     method: 'GET',
                     headers: { 'Authorization': 'Bearer ' + accessToken }
                 });
+                // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync linked fetch response status=${resp.statusCode} body=${resp.body.slice(0, 1000)}`);
                 if (resp.statusCode === 200) {
                     const fetched = JSON.parse(resp.body);
                     const fetchedObj = Array.isArray(fetched) ? fetched[0] : ((fetched.objects || [])[0] || fetched);
@@ -569,10 +594,21 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
         }
 
         if (!(part in current)) {
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — "${part}" not directly in current keys`);
             // fylr stores nested table rows under _nested:<objecttype>__<fieldname>
             const nestedKey = '_nested:' + objecttype + '__' + part;
             if (nestedKey in current) {
+                // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — found nested table key "${nestedKey}"`);
                 current = current[nestedKey];
+                continue;
+            }
+
+            // fylr stores reverse links (objects of type <part> that link back to
+            // <objecttype>) under _reverse_nested:<part>:<objecttype>
+            const reverseNestedKey = '_reverse_nested:' + part + ':' + objecttype;
+            if (reverseNestedKey in current) {
+                // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — found reverse-nested key "${reverseNestedKey}", value: ${JSON.stringify(current[reverseNestedKey]).slice(0, 1000)}`);
+                current = current[reverseNestedKey];
                 continue;
             }
 
@@ -580,12 +616,14 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
             if (current._objecttype && current._system_object_id && fylrApiUrl && accessToken) {
                 const innerId = current[current._objecttype] && current[current._objecttype]._id;
                 const fetchUrl = `${fylrApiUrl}/api/v1/db/${current._objecttype}/_all_fields/${innerId}?format=long`;
+                // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — "${part}" missing, fetching linked object (fallback branch): GET ${fetchUrl}`);
                 try {
                     const resp = await httpRequest({
                         url: fetchUrl,
                         method: 'GET',
                         headers: { 'Authorization': 'Bearer ' + accessToken }
                     });
+                    // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync linked fetch response status=${resp.statusCode} body=${resp.body.slice(0, 1000)}`);
                     if (resp.statusCode === 200) {
                         const fetched = JSON.parse(resp.body);
                         const fetchedObj = Array.isArray(fetched) ? fetched[0] : ((fetched.objects || [])[0] || fetched);
@@ -594,6 +632,7 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
                             current = inner[part];
                             continue;
                         }
+                        // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} — fetched object did not contain "${part}". inner keys: ${inner ? Object.keys(inner).join(',') : 'n/a'}`);
                     } else {
                         if (warnings) warnings.push(`Linked object fetch failed: ${resp.statusCode} ${fetchUrl}`);
                     }
@@ -601,6 +640,7 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
                     if (warnings) warnings.push(`Linked object fetch error: ${e.message} ${fetchUrl}`);
                 }
             }
+            // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync step ${i} ("${part}") — could not resolve, returning undefined. Available keys were: ${Object.keys(current).join(',')}`);
             return undefined;
         }
 
@@ -609,7 +649,14 @@ async function resolveFieldPathAsync(obj, objecttype, dotPath, fylrApiUrl, acces
 
     if (current === null || current === undefined) return undefined;
     // Unwrap fylr date objects: { value: "2025-04-05" }
-    if (typeof current === 'object' && 'value' in current) return current.value != null ? String(current.value) : undefined;
+    if (typeof current === 'object' && 'value' in current) {
+        // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync "${dotPath}" resolved to wrapped value object: ${JSON.stringify(current)}`);
+        return current.value != null ? String(current.value) : undefined;
+    }
+    if (typeof current === 'object') {
+        if (warnings) warnings.push(`resolveFieldPathAsync: "${dotPath}" resolved to a plain object with no "value" key — String() will produce "[object Object]". Consider extending the path one level deeper.`);
+    }
+    // if (warnings) warnings.push(`DEBUG: resolveFieldPathAsync "${dotPath}" resolved to final value: ${JSON.stringify(current)} (type=${typeof current})`);
     return String(current);
 }
 
