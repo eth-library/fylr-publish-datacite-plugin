@@ -10,6 +10,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 - Reverse-link resolution in field path expressions: a plain dot-path like `bestimmung.taxonname...` now resolves even when `bestimmung` is not a forward field of the current objecttype, by reading fylr's embedded `_reverse_nested:<type>:<objecttype>` payload key
 - Warning surfaced when a field path resolves to a plain object with no usable string representation (would otherwise silently produce `"[object Object]"`)
+- Built-in variables `{{currentyear}}` and `{{currentdate}}` usable in any `fylr Field Path` expression, e.g. to set `publicationYear` to the date the DOI is created
+- Support for `relatedIdentifiers` via a `relatedIdentifier, <relatedIdentifierType>, <relationType>` syntax in the `DataCite Field` column (e.g. `relatedIdentifier, DOI, IsSupplementTo`); multiple rows are collected into a single array
+- Hint text on the `DataCite Field` and `fylr Field Path` columns listing supported field names, expression syntax, and all valid DataCite `relatedIdentifierType`/`relationType` values
+
+### Changed
+- DOI suffix is now sanitized: any character outside `[a-zA-Z0-9._-]` (spaces, newlines, etc.) is replaced with `-` before being appended to the DOI prefix
 
 ## [1.1.0] - 2026-05-11
 
