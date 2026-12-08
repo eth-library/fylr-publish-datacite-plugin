@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-08
+
+### Fixed
+- DOI and metadata are now built from the saved version of an object. On updates the plugin read `_current`, which is the version before the save: a field filled in together with the DOI tag was reported as "could not be resolved", and a changed field was sent to DataCite with its old value. `_current` is now only used when the object itself comes without field values, e.g. when only its tags were changed
+
 ## [1.2.0] - 2026-06-16
 
 ### Added

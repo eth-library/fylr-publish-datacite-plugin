@@ -34,6 +34,8 @@ Single Node.js script at [server/webhook/register-doi.js](server/webhook/registe
 
 7. **Always use `info.api_url` (internal URL) for fylr API calls**, not `info.external_url`. The internal URL avoids reverse-proxy interference — particularly important for the publish call.
 
+8. **`_current` is the version of the object before the save.** The saved version is the object itself in `data.objects`, so read field values from there. `selectSourceObject()` falls back to `_current` only when the object came without any field values, e.g. because only its tags were changed. Do not remove the fallback, and do not prefer `_current`.
+
 ## Build system
 
 - `make zip` → produces `build/<plugin-name>.zip`

@@ -153,6 +153,7 @@ async function main() {
         // warnings.push(`DEBUG: Processing object ${systemObjectId} (type: ${objecttype}, uuid: ${uuid}). obj top-level keys: ${Object.keys(obj).join(',')}. has _current: ${!!obj._current}. ${fieldMappings.length} field mapping(s) for profile "${profileId}".`);
 
         // Resolve field mappings
+        const sourceObj = selectSourceObject(obj);
         const mappedFields = {};
         const relatedIdentifiers = [];
         for (const mapping of fieldMappings) {
@@ -162,8 +163,6 @@ async function main() {
 
             if (!dataciteField) continue;
 
-            // Prefer _current which contains the full field data; fall back to top-level obj
-            const sourceObj = (obj._current && obj._current[objecttype]) ? obj._current : obj;
             // warnings.push(`DEBUG: Resolving mapping "${dataciteField}": expression="${fylrPath}" default="${defaultValue}" sourceObj.${objecttype} keys: ${sourceObj[objecttype] ? Object.keys(sourceObj[objecttype]).join(',') : 'MISSING'}`);
             const resolvedValue = await resolveExpressionAsync(fylrPath, sourceObj, objecttype, fylrApiUrl, accessToken, warnings);
             const value = resolvedValue || defaultValue || '';
@@ -195,8 +194,6 @@ async function main() {
                 resolvedPath = resolvedPath.slice(objecttype.length + 1);
             }
 
-            // Prefer _current which contains the full field data; fall back to top-level obj
-            const sourceObj = (obj._current && obj._current[objecttype]) ? obj._current : obj;
             const resolvedValue = await resolveFieldPathAsync(sourceObj, objecttype, resolvedPath, fylrApiUrl, accessToken, warnings);
             if (resolvedValue) {
                 doi_suffix = resolvedValue;
@@ -377,6 +374,20 @@ async function main() {
 
     console.log(JSON.stringify({ "objects": [], "errors": errors, "warnings": warnings }));
     process.exit(0);
+}
+
+/**
+ * Selects which version of a webhook object to read field values from.
+ *
+ * The object itself is the saved version, `_current` is the version BEFORE the save.
+ * So `_current` is only used when the object itself came without any field values,
+ * e.g. when only its tags were changed. Its field values are then still up to date.
+ */
+function selectSourceObject(obj) {
+    const hasFieldValues = version => Object.keys((version && version[obj._objecttype]) || {}).some(key =>
+        !key.startsWith('_') || key.startsWith('_nested:') || key.startsWith('_reverse_nested:'));
+
+    return !hasFieldValues(obj) && hasFieldValues(obj._current) ? obj._current : obj;
 }
 
 /**

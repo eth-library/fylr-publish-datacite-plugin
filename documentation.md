@@ -324,6 +324,7 @@ Orchestrates everything in a single async function:
 9. **Compute the DataCite Basic Auth header** ([L128](server/webhook/register-doi.js#L128)).
 10. **Loop over objects** ([L143-323](server/webhook/register-doi.js#L143-L323)):
     - Read `_system_object_id` and `_objecttype`.
+    - `selectSourceObject()` picks the version to read field values from: the object itself, which is the saved version. Only if it came without any field values (e.g. only its tags were changed) is `_current` used, the version before the save. If neither has field values, a DOI suffix taken from a field cannot be resolved.
     - For each field mapping: call `resolveExpressionAsync()` with the raw `fylr_field_path` value. This handles both plain dot-paths and concatenation expressions transparently.
     - Construct the DOI as `<doi_prefix><system_object_id>`.
     - Construct the landing URL by substituting `%system_object_id%` in the template.
